@@ -178,8 +178,8 @@ function App() {
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
 
-  // The page stays hidden until the first image is on screen, then fades in
-  // as a whole, so the layout never appears half-built.
+  // The page stays hidden until the first image is ready. Then the image
+  // fades in, and the controls fade in right after it.
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setTimedOut(true), READY_TIMEOUT_MS);
@@ -525,13 +525,13 @@ function App() {
   ]);
 
   return (
-    <div
-      className={`flex h-dvh flex-col bg-background transition-opacity duration-700 ${
-        ready ? "opacity-100" : "opacity-0"
-      }`}
-    >
+    <div className="flex h-dvh flex-col bg-background">
       {/* Image stage */}
-      <div className="flex min-h-0 flex-1 p-4 pb-2 sm:p-6 sm:pb-3">
+      <div
+        className={`flex min-h-0 flex-1 p-4 pb-2 transition-opacity duration-500 sm:p-6 sm:pb-3 ${
+          ready ? "opacity-100" : "opacity-0"
+        }`}
+      >
         {/* Size container: the frame below is as large as fits at the photo's
             aspect ratio, so the rounded corners sit on the image itself. */}
         <div
@@ -595,7 +595,11 @@ function App() {
       </div>
 
       {/* Controls */}
-      <footer className="px-4 pt-2 pb-5 sm:px-6 sm:pb-6">
+      <footer
+        className={`px-4 pt-2 pb-5 transition-opacity delay-500 duration-500 sm:px-6 sm:pb-6 ${
+          ready ? "opacity-100" : "opacity-0"
+        }`}
+      >
         <div
           className="@container mx-auto flex max-w-full flex-col gap-4"
           style={{ width: frameWidth ? `max(${frameWidth}px, 20rem)` : "100%" }}
