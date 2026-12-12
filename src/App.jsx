@@ -11,10 +11,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ImageOff,
-  CalendarDays,
-  Clock,
-  ZoomIn,
-  ZoomOut
+  Minus,
+  Plus
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -134,6 +132,18 @@ const nearestValidDay = (allDays, from, hour) => {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// Shared look for the footer's control groups (mode, speed, zoom, latest):
+// a dark solid block, with every button in it fading its background and text
+// together on hover, at the same speed.
+const CONTROL_GROUP = "bg-foreground/5";
+const CONTROL_ITEM =
+  "text-muted-foreground transition-colors duration-200 hover:bg-foreground/10 hover:text-foreground dark:hover:bg-foreground/10";
+// Segmented-control items additionally fill in when selected.
+const SEGMENT_ITEM = `${CONTROL_ITEM} data-[state=on]:bg-foreground/20 data-[state=on]:text-foreground data-[state=on]:hover:bg-foreground/20`;
+
+// If the first image hasn't arrived by now, show the page anyway.
+const READY_TIMEOUT_MS = 5000;
+
 // Each press of a zoom button or key multiplies the zoom by this much.
 const ZOOM_STEP = 1.5;
 
@@ -158,14 +168,29 @@ function App() {
 
   // Single source of truth for the displayed frame.
   const [curDayIdx, setCurDayIdx] = useState(lastDayIdx);
-  const [curHour, setCurHour] = useState(START_HOUR);
+  // Start on the newest frame: the last day, at its most recent hour.
+  const [curHour, setCurHour] = useState(
+    () => allDays[lastDayIdx]?.maxHour ?? START_HOUR
+  );
 
   const [playing, setPlaying] = useState(false);
   const [speedIdx, setSpeedIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
+
+  // The page stays hidden until the first image is on screen, then fades in
+  // as a whole, so the layout never appears half-built.
+  const [timedOut, setTimedOut] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setTimedOut(true), READY_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  const ready = loaded || timedOut;
   // Width / height of the photos, so the frame can hug the image exactly.
   const [aspect, setAspect] = useState(16 / 9);
+  // Rendered width of the image frame; the controls are set to the same width
+  // so their edges line up with the image.
+  const [frameWidth, setFrameWidth] = useState(null);
 
   // Frames (by URL) that we've learned have no image. Individual hourly
   // captures can be missing inside a day's nominal min/max range, so we probe
@@ -176,6 +201,16 @@ function App() {
   const zoom = useZoomPan();
   const { zoomBy, reset: resetZoom } = zoom;
   const zoomScale = zoom.view.scale;
+
+  useEffect(() => {
+    const frame = zoom.stageRef.current;
+    if (!frame) return undefined;
+    const measure = () => setFrameWidth(frame.getBoundingClientRect().width);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [zoom.stageRef]);
 
   const [missing, setMissing] = useState(() => new Set());
   const markMissing = useCallback((url) => {
@@ -207,6 +242,33 @@ function App() {
     [curDay, missing]
   );
 
+  // The most recent frame that isn't known to be missing.
+  const latest = useMemo(() => {
+    for (let i = lastDayIdx; i >= 0; i--) {
+      const day = allDays[i];
+      for (let h = day.maxHour; h >= day.minHour; h--) {
+        if (!missing.has(imageUrl(day, h))) return { dayIdx: i, hour: h };
+      }
+    }
+    return null;
+  }, [allDays, lastDayIdx, missing]);
+  const atLatest =
+    !!latest && safeDayIdx === latest.dayIdx && curHour === latest.hour;
+
+  // True on first load and from pressing "Jump to latest", until an image
+  // loads. The newest hour often
+  // hasn't been uploaded yet, so while this is set a failed load steps back to
+  // the next-newest frame instead of sideways along the scrubber.
+  const seekingLatest = useRef(true);
+
+  const jumpToLatest = useCallback(() => {
+    if (!latest) return;
+    seekingLatest.current = true;
+    setPlaying(false);
+    setCurDayIdx(latest.dayIdx);
+    setCurHour(latest.hour);
+  }, [latest]);
+
   const isDays = mode === "days";
   const scrubLen = isDays ? activeDayIdxs.length : activeHours.length;
   const scrubPos = isDays
@@ -225,6 +287,11 @@ function App() {
   // the "No image for this time" screen while scrubbing or playing.
   useEffect(() => {
     if (!errored) return;
+    if (seekingLatest.current && latest) {
+      setCurDayIdx(latest.dayIdx);
+      setCurHour(latest.hour);
+      return;
+    }
     if (isDays) {
       const order = dayIdxsForHour(allDays, curHour);
       const pos = order.indexOf(safeDayIdx);
@@ -256,7 +323,7 @@ function App() {
         }
       }
     }
-  }, [errored, isDays, allDays, curDay, curHour, safeDayIdx, missing]);
+  }, [errored, isDays, allDays, curDay, curHour, safeDayIdx, missing, latest]);
 
   // Preload every frame on the current axis (all days at this hour, or all
   // hours of this day) so pressing play finds them already downloaded.
@@ -332,6 +399,7 @@ function App() {
 
   const goToPos = useCallback(
     (pos) => {
+      seekingLatest.current = false;
       if (isDays) {
         const i = activeDayIdxs[pos];
         if (i != null) setCurDayIdx(i);
@@ -383,6 +451,7 @@ function App() {
   // Picker: choose the hour (days mode). Keep the current day valid for it.
   const pickHour = useCallback(
     (h) => {
+      seekingLatest.current = false;
       setPlaying(false);
       setCurHour(h);
       setCurDayIdx((prev) => {
@@ -396,6 +465,7 @@ function App() {
   // Picker: choose the day (hours mode). Keep the current hour valid for it.
   const pickDay = useCallback(
     (i) => {
+      seekingLatest.current = false;
       setPlaying(false);
       setCurDayIdx(i);
       const day = allDays[i];
@@ -455,7 +525,11 @@ function App() {
   ]);
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
+    <div
+      className={`flex h-dvh flex-col bg-background transition-opacity duration-700 ${
+        ready ? "opacity-100" : "opacity-0"
+      }`}
+    >
       {/* Image stage */}
       <div className="flex min-h-0 flex-1 p-4 pb-2 sm:p-6 sm:pb-3">
         {/* Size container: the frame below is as large as fits at the photo's
@@ -487,6 +561,7 @@ function App() {
                 onLoad={(e) => {
                   const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
                   if (w && h) setAspect(w / h);
+                  seekingLatest.current = false;
                   setLoaded(true);
                   setErrored(false);
                 }}
@@ -520,18 +595,26 @@ function App() {
       </div>
 
       {/* Controls */}
-      <footer className="px-5 pt-2 pb-5 sm:px-6 sm:pb-6">
-        <div className="mx-auto flex max-w-5xl flex-col gap-4">
+      <footer className="px-4 pt-2 pb-5 sm:px-6 sm:pb-6">
+        <div
+          className="@container mx-auto flex max-w-full flex-col gap-4"
+          style={{ width: frameWidth ? `max(${frameWidth}px, 20rem)` : "100%" }}
+        >
           {/* Current date & time + mode toggle */}
-          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <div className="flex flex-col items-start gap-3 @3xl:flex-row @3xl:items-center @3xl:justify-between @3xl:gap-4">
             {curDay && (
               <div className="flex items-baseline gap-2 whitespace-nowrap tabular-nums">
-                <span className="text-xl font-semibold tracking-tight sm:text-2xl">
+                <span className="text-xl font-semibold tracking-tight @xl:text-2xl">
                   {formatDay(curDay)}, {curDay.y}
                 </span>
-                <span className="text-muted-foreground text-base sm:text-lg">
-                  · {formatHour(curHour)}
-                </span>
+                {/* In days mode the time slider below already shows the
+                    hour; in hours mode that slider shows the day instead, so
+                    this is the only place the time appears. */}
+                {!isDays && (
+                  <span className="text-muted-foreground text-base @xl:text-lg">
+                    · {formatHour(curHour)}
+                  </span>
+                )}
               </div>
             )}
 
@@ -540,34 +623,38 @@ function App() {
                 type="single"
                 value={mode}
                 onValueChange={switchMode}
-                variant="outline"
+                className={CONTROL_GROUP}
                 size="sm"
               >
-                <ToggleGroupItem value="days" className="gap-1.5 px-3 text-sm">
-                  <CalendarDays className="size-4" />
+                <ToggleGroupItem
+                  value="days"
+                  className={`px-3 text-sm ${SEGMENT_ITEM}`}
+                >
                   Across days
                 </ToggleGroupItem>
-                <ToggleGroupItem value="hours" className="gap-1.5 px-3 text-sm">
-                  <Clock className="size-4" />
+                <ToggleGroupItem
+                  value="hours"
+                  className={`px-3 text-sm ${SEGMENT_ITEM}`}
+                >
                   Within a day
                 </ToggleGroupItem>
               </ToggleGroup>
 
               {/* Zoom */}
-              <div className="flex items-center rounded-md border">
+              <div className={`flex items-center rounded-md ${CONTROL_GROUP}`}>
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-8"
+                  className={`size-8 ${CONTROL_ITEM}`}
                   onClick={() => zoomBy(1 / ZOOM_STEP)}
                   disabled={zoomScale <= MIN_ZOOM}
                   aria-label="Zoom out"
                 >
-                  <ZoomOut className="size-4" />
+                  <Minus className="size-4" />
                 </Button>
                 <Button
                   variant="ghost"
-                  className="h-8 w-14 px-0 text-sm tabular-nums"
+                  className={`h-8 w-14 px-0 text-sm tabular-nums ${CONTROL_ITEM}`}
                   onClick={resetZoom}
                   disabled={zoomScale <= MIN_ZOOM}
                   aria-label="Reset zoom"
@@ -577,19 +664,32 @@ function App() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="size-8"
+                  className={`size-8 ${CONTROL_ITEM}`}
                   onClick={() => zoomBy(ZOOM_STEP)}
                   disabled={zoomScale >= MAX_ZOOM}
                   aria-label="Zoom in"
                 >
-                  <ZoomIn className="size-4" />
+                  <Plus className="size-4" />
                 </Button>
               </div>
+
+              {/* Jump to latest: only shown when there's somewhere to jump.
+                  Last in the DOM so that on narrow layouts it trails the row
+                  and nothing shifts when it disappears; first on wide ones. */}
+              {latest && !atLatest && (
+                <Button
+                  variant="ghost"
+                  className={`h-8 px-3 text-sm @3xl:order-first ${CONTROL_GROUP} ${CONTROL_ITEM}`}
+                  onClick={jumpToLatest}
+                >
+                  Jump to latest
+                </Button>
+              )}
             </div>
           </div>
 
           {/* Transport + main scrubber (active axis) */}
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 @xl:gap-4">
             <Button
               variant="ghost"
               size="icon"
@@ -633,14 +733,14 @@ function App() {
               }}
               className="flex-1"
             />
-            <span className="text-muted-foreground w-20 text-right text-base tabular-nums sm:w-24">
+            <span className="text-muted-foreground w-20 text-right text-base tabular-nums @xl:w-24">
               {scrubLen ? scrubPos + 1 : 0} / {scrubLen}
             </span>
           </div>
 
           {/* Picker (the fixed axis) + speed */}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
-            <div className="flex min-w-0 flex-1 basis-full items-center gap-4 sm:basis-0">
+            <div className="flex min-w-0 flex-1 basis-full items-center gap-4 @xl:basis-0">
               <span className="text-muted-foreground w-14 text-sm font-medium tracking-wide uppercase">
                 {isDays ? "Time" : "Day"}
               </span>
@@ -663,7 +763,7 @@ function App() {
                   className="flex-1"
                 />
               )}
-              <span className="w-24 text-right text-base font-semibold tabular-nums sm:text-left">
+              <span className="w-24 text-right text-base font-semibold tabular-nums @xl:text-left">
                 {isDays
                   ? formatHour(curHour)
                   : curDay
@@ -678,7 +778,7 @@ function App() {
               onValueChange={(v) => {
                 if (v !== "") setSpeedIdx(Number(v));
               }}
-              variant="outline"
+              className={CONTROL_GROUP}
               size="sm"
             >
               {SPEEDS.map((s, i) => (
@@ -686,7 +786,7 @@ function App() {
                   key={s.label}
                   value={String(i)}
                   aria-label={`Speed ${s.label}`}
-                  className="px-3 text-sm"
+                  className={`px-3 text-sm ${SEGMENT_ITEM}`}
                 >
                   {s.label}
                 </ToggleGroupItem>
