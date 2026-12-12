@@ -12,15 +12,15 @@ import {
   ChevronRight,
   ImageOff,
   CalendarDays,
-  Clock
+  Clock,
+  ZoomIn,
+  ZoomOut
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import {
-  ToggleGroup,
-  ToggleGroupItem
-} from "@/components/ui/toggle-group";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { MAX_ZOOM, MIN_ZOOM, useZoomPan } from "@/lib/use-zoom-pan";
 
 const BASE_URL =
   "https://clairemont-window-timelapse.s3.us-east-1.amazonaws.com/";
@@ -134,6 +134,9 @@ const nearestValidDay = (allDays, from, hour) => {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// Each press of a zoom button or key multiplies the zoom by this much.
+const ZOOM_STEP = 1.5;
+
 // How many preload requests run at once (browsers allow ~6 per host anyway).
 const PRELOAD_CONCURRENCY = 6;
 // Wait for the picker to settle before queueing a whole axis of images.
@@ -161,11 +164,19 @@ function App() {
   const [speedIdx, setSpeedIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
+  // Width / height of the photos, so the frame can hug the image exactly.
+  const [aspect, setAspect] = useState(16 / 9);
 
   // Frames (by URL) that we've learned have no image. Individual hourly
   // captures can be missing inside a day's nominal min/max range, so we probe
   // them via preloading and exclude the misses from scrubbing/playback rather
   // than dwelling on the "No image for this time" screen.
+  // Zoom and pan of the image. Kept across frames so you can watch one part
+  // of the scene change over time.
+  const zoom = useZoomPan();
+  const { zoomBy, reset: resetZoom } = zoom;
+  const zoomScale = zoom.view.scale;
+
   const [missing, setMissing] = useState(() => new Set());
   const markMissing = useCallback((url) => {
     if (!url) return;
@@ -400,7 +411,7 @@ function App() {
   }, []);
 
   // Keyboard shortcuts. Left/right step the active axis; up/down nudge the
-  // other (picker) axis.
+  // other (picker) axis; +/- zoom and 0 resets the zoom.
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === " ") {
@@ -418,6 +429,14 @@ function App() {
         e.preventDefault();
         if (isDays) pickHour(clamp(curHour - 1, 0, 23));
         else pickDay(clamp(safeDayIdx - 1, 0, lastDayIdx));
+      } else if (e.metaKey || e.ctrlKey) {
+        // Leave the browser's own zoom shortcuts alone.
+      } else if (e.key === "+" || e.key === "=") {
+        zoomBy(ZOOM_STEP);
+      } else if (e.key === "-" || e.key === "_") {
+        zoomBy(1 / ZOOM_STEP);
+      } else if (e.key === "0") {
+        resetZoom();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -430,81 +449,147 @@ function App() {
     pickDay,
     curHour,
     safeDayIdx,
-    lastDayIdx
+    lastDayIdx,
+    zoomBy,
+    resetZoom
   ]);
 
   return (
     <div className="flex h-dvh flex-col bg-background">
       {/* Image stage */}
-      <main className="relative flex min-h-0 flex-1 items-center justify-center bg-black/60">
-        {currentUrl && (
-          <img
-            src={currentUrl}
-            alt={curDay ? formatDay(curDay) : ""}
-            onLoad={() => {
-              setLoaded(true);
-              setErrored(false);
+      <div className="flex min-h-0 flex-1 p-4 pb-2 sm:p-6 sm:pb-3">
+        {/* Size container: the frame below is as large as fits at the photo's
+            aspect ratio, so the rounded corners sit on the image itself. */}
+        <div
+          className="flex min-h-0 flex-1 items-center justify-center"
+          style={{ containerType: "size" }}
+        >
+          <main
+            ref={zoom.stageRef}
+            {...zoom.stageProps}
+            style={{
+              aspectRatio: aspect,
+              width: `min(100cqw, calc(100cqh * ${aspect}))`
             }}
-            onError={() => {
-              setErrored(true);
-              markMissing(currentUrl);
-            }}
-            draggable={false}
-            className={`max-h-full max-w-full object-contain transition-opacity duration-150 ${
-              loaded && !errored ? "opacity-100" : "opacity-0"
+            className={`relative touch-none overflow-hidden rounded-2xl bg-black/60 select-none ${
+              zoomScale > 1
+                ? zoom.dragging
+                  ? "cursor-grabbing"
+                  : "cursor-grab"
+                : ""
             }`}
-          />
-        )}
+          >
+            {currentUrl && (
+              <img
+                ref={zoom.imgRef}
+                src={currentUrl}
+                alt={curDay ? formatDay(curDay) : ""}
+                onLoad={(e) => {
+                  const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
+                  if (w && h) setAspect(w / h);
+                  setLoaded(true);
+                  setErrored(false);
+                }}
+                onError={() => {
+                  setErrored(true);
+                  markMissing(currentUrl);
+                }}
+                draggable={false}
+                style={{
+                  transform: `translate(${zoom.view.x}px, ${zoom.view.y}px) scale(${zoomScale})`
+                }}
+                className={`block h-full w-full object-contain transition-opacity duration-150 ${
+                  loaded && !errored ? "opacity-100" : "opacity-0"
+                }`}
+              />
+            )}
 
-        {errored && (
-          <div className="text-muted-foreground absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm">
-            <ImageOff className="size-6" />
-            No image for this time
-          </div>
-        )}
-        {!loaded && !errored && currentUrl && (
-          <div className="text-muted-foreground absolute inset-0 flex items-center justify-center text-sm">
-            Loading…
-          </div>
-        )}
-      </main>
+            {errored && (
+              <div className="text-muted-foreground absolute inset-0 flex flex-col items-center justify-center gap-2 text-base">
+                <ImageOff className="size-6" />
+                No image for this time
+              </div>
+            )}
+            {!loaded && !errored && currentUrl && (
+              <div className="text-muted-foreground absolute inset-0 flex items-center justify-center text-base">
+                Loading…
+              </div>
+            )}
+          </main>
+        </div>
+      </div>
 
       {/* Controls */}
-      <footer className="border-t bg-card px-5 py-4">
+      <footer className="px-5 pt-2 pb-5 sm:px-6 sm:pb-6">
         <div className="mx-auto flex max-w-5xl flex-col gap-4">
           {/* Current date & time + mode toggle */}
           <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             {curDay && (
               <div className="flex items-baseline gap-2 whitespace-nowrap tabular-nums">
-                <span className="text-lg font-semibold tracking-tight">
+                <span className="text-xl font-semibold tracking-tight sm:text-2xl">
                   {formatDay(curDay)}, {curDay.y}
                 </span>
-                <span className="text-muted-foreground text-sm">
+                <span className="text-muted-foreground text-base sm:text-lg">
                   · {formatHour(curHour)}
                 </span>
               </div>
             )}
 
-            <ToggleGroup
-              type="single"
-              value={mode}
-              onValueChange={switchMode}
-              variant="outline"
-              size="sm"
-            >
-              <ToggleGroupItem value="days" className="gap-1.5 px-3 text-xs">
-                <CalendarDays className="size-3.5" />
-                Across days
-              </ToggleGroupItem>
-              <ToggleGroupItem value="hours" className="gap-1.5 px-3 text-xs">
-                <Clock className="size-3.5" />
-                Within a day
-              </ToggleGroupItem>
-            </ToggleGroup>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <ToggleGroup
+                type="single"
+                value={mode}
+                onValueChange={switchMode}
+                variant="outline"
+                size="sm"
+              >
+                <ToggleGroupItem value="days" className="gap-1.5 px-3 text-sm">
+                  <CalendarDays className="size-4" />
+                  Across days
+                </ToggleGroupItem>
+                <ToggleGroupItem value="hours" className="gap-1.5 px-3 text-sm">
+                  <Clock className="size-4" />
+                  Within a day
+                </ToggleGroupItem>
+              </ToggleGroup>
+
+              {/* Zoom */}
+              <div className="flex items-center rounded-md border">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  onClick={() => zoomBy(1 / ZOOM_STEP)}
+                  disabled={zoomScale <= MIN_ZOOM}
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="h-8 w-14 px-0 text-sm tabular-nums"
+                  onClick={resetZoom}
+                  disabled={zoomScale <= MIN_ZOOM}
+                  aria-label="Reset zoom"
+                >
+                  {Math.round(zoomScale * 100)}%
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  onClick={() => zoomBy(ZOOM_STEP)}
+                  disabled={zoomScale >= MAX_ZOOM}
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="size-4" />
+                </Button>
+              </div>
+            </div>
           </div>
 
           {/* Transport + main scrubber (active axis) */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4">
             <Button
               variant="ghost"
               size="icon"
@@ -548,42 +633,44 @@ function App() {
               }}
               className="flex-1"
             />
-            <span className="text-muted-foreground w-20 text-right text-sm tabular-nums">
+            <span className="text-muted-foreground w-20 text-right text-base tabular-nums sm:w-24">
               {scrubLen ? scrubPos + 1 : 0} / {scrubLen}
             </span>
           </div>
 
           {/* Picker (the fixed axis) + speed */}
-          <div className="flex items-center gap-4">
-            <span className="text-muted-foreground w-14 text-xs font-medium tracking-wide uppercase">
-              {isDays ? "Time" : "Day"}
-            </span>
-            {isDays ? (
-              <Slider
-                value={[curHour]}
-                min={0}
-                max={23}
-                step={1}
-                onValueChange={([v]) => pickHour(v)}
-                className="flex-1"
-              />
-            ) : (
-              <Slider
-                value={[safeDayIdx]}
-                min={0}
-                max={lastDayIdx}
-                step={1}
-                onValueChange={([v]) => pickDay(v)}
-                className="flex-1"
-              />
-            )}
-            <span className="w-20 text-sm font-semibold tabular-nums">
-              {isDays
-                ? formatHour(curHour)
-                : curDay
-                  ? formatDayShort(curDay)
-                  : ""}
-            </span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+            <div className="flex min-w-0 flex-1 basis-full items-center gap-4 sm:basis-0">
+              <span className="text-muted-foreground w-14 text-sm font-medium tracking-wide uppercase">
+                {isDays ? "Time" : "Day"}
+              </span>
+              {isDays ? (
+                <Slider
+                  value={[curHour]}
+                  min={0}
+                  max={23}
+                  step={1}
+                  onValueChange={([v]) => pickHour(v)}
+                  className="flex-1"
+                />
+              ) : (
+                <Slider
+                  value={[safeDayIdx]}
+                  min={0}
+                  max={lastDayIdx}
+                  step={1}
+                  onValueChange={([v]) => pickDay(v)}
+                  className="flex-1"
+                />
+              )}
+              <span className="w-24 text-right text-base font-semibold tabular-nums sm:text-left">
+                {isDays
+                  ? formatHour(curHour)
+                  : curDay
+                    ? formatDayShort(curDay)
+                    : ""}
+              </span>
+            </div>
 
             <ToggleGroup
               type="single"
@@ -599,7 +686,7 @@ function App() {
                   key={s.label}
                   value={String(i)}
                   aria-label={`Speed ${s.label}`}
-                  className="px-3 text-xs"
+                  className="px-3 text-sm"
                 >
                   {s.label}
                 </ToggleGroupItem>
