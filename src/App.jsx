@@ -179,7 +179,7 @@ function App() {
   const [errored, setErrored] = useState(false);
 
   // The page stays hidden until the first image is ready. Then the image
-  // fades in, and the controls fade in right after it.
+  // fades in, with the controls following a beat behind it.
   const [timedOut, setTimedOut] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setTimedOut(true), READY_TIMEOUT_MS);
@@ -596,7 +596,7 @@ function App() {
 
       {/* Controls */}
       <footer
-        className={`px-4 pt-2 pb-5 transition-opacity delay-500 duration-500 sm:px-6 sm:pb-6 ${
+        className={`px-4 pt-2 pb-5 transition-opacity delay-150 duration-500 sm:px-6 sm:pb-6 ${
           ready ? "opacity-100" : "opacity-0"
         }`}
       >
