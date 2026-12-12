@@ -1,4 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 import {
   Play,
   Pause,
@@ -128,11 +134,16 @@ const nearestValidDay = (allDays, from, hour) => {
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
+// How many preload requests run at once (browsers allow ~6 per host anyway).
+const PRELOAD_CONCURRENCY = 6;
+// Wait for the picker to settle before queueing a whole axis of images.
+const PRELOAD_DELAY_MS = 150;
+
 const SPEEDS = [
-  { label: "0.5×", ms: 1600 },
   { label: "1×", ms: 800 },
-  { label: "2×", ms: 400 },
-  { label: "4×", ms: 200 }
+  { label: "4×", ms: 200 },
+  { label: "8×", ms: 100 },
+  { label: "16×", ms: 50 }
 ];
 
 function App() {
@@ -147,7 +158,7 @@ function App() {
   const [curHour, setCurHour] = useState(START_HOUR);
 
   const [playing, setPlaying] = useState(false);
-  const [speedIdx, setSpeedIdx] = useState(1);
+  const [speedIdx, setSpeedIdx] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
 
@@ -191,9 +202,10 @@ function App() {
     ? Math.max(0, activeDayIdxs.indexOf(safeDayIdx))
     : Math.max(0, activeHours.indexOf(curHour));
 
-  // Reset load state when the displayed image changes.
+  // Clear the error state when the displayed image changes. `loaded` is left
+  // alone on purpose: the <img> keeps showing the previous frame until the new
+  // one is ready, so fast playback doesn't flash to black between frames.
   useEffect(() => {
-    setLoaded(false);
     setErrored(false);
   }, [currentUrl]);
 
@@ -235,26 +247,77 @@ function App() {
     }
   }, [errored, isDays, allDays, curDay, curHour, safeDayIdx, missing]);
 
-  // Preload the frames for the current axis so playback is smooth.
-  useEffect(() => {
-    const urls = isDays
-      ? activeDayIdxs.map((i) => imageUrl(allDays[i], curHour))
-      : activeHours.map((h) => imageUrl(curDay, h));
-    const imgs = urls.map((src) => {
+  // Preload every frame on the current axis (all days at this hour, or all
+  // hours of this day) so pressing play finds them already downloaded.
+  //
+  // The preloader lives outside React state so that stepping through frames
+  // never cancels or restarts downloads. It only re-targets when the axis
+  // itself changes (mode, or the picker's hour/day).
+  const preload = useRef({
+    status: new Map(), // url -> "loading" | "loaded" | "missing"
+    held: new Map(), // url -> Image, kept so the browser retains the data
+    queue: [],
+    active: 0
+  });
+
+  const pumpPreload = useCallback(() => {
+    const p = preload.current;
+    while (p.active < PRELOAD_CONCURRENCY && p.queue.length) {
+      const src = p.queue.shift();
+      if (p.status.has(src)) continue;
+      p.status.set(src, "loading");
+      p.active++;
       const img = new Image();
-      img.onerror = () => markMissing(src);
+      const done = (ok) => {
+        p.active--;
+        p.status.set(src, ok ? "loaded" : "missing");
+        if (!ok) {
+          p.held.delete(src);
+          markMissing(src);
+        }
+        pumpPreload();
+      };
+      img.onload = () => done(true);
+      img.onerror = () => done(false);
+      p.held.set(src, img);
       img.src = src;
-      return img;
-    });
-    // Detach the handler before clearing src: assigning "" fires an error
-    // event, which would otherwise mark a perfectly good (or still-loading)
-    // frame as missing every time this effect re-runs.
-    return () =>
-      imgs.forEach((img) => {
-        img.onerror = null;
-        img.src = "";
-      });
-  }, [isDays, activeDayIdxs, activeHours, allDays, curDay, curHour, markMissing]);
+    }
+  }, [markMissing]);
+
+  const currentUrlRef = useRef(currentUrl);
+  currentUrlRef.current = currentUrl;
+
+  const axisKey = isDays ? `h${curHour}` : `d${safeDayIdx}`;
+  useEffect(() => {
+    const p = preload.current;
+    const urls = isDays
+      ? dayIdxsForHour(allDays, curHour).map((i) =>
+          imageUrl(allDays[i], curHour)
+        )
+      : hoursForDay(curDay).map((h) => imageUrl(curDay, h));
+
+    // Stop queueing work for the axis we just left, and release its images.
+    p.queue = [];
+    const keep = new Set(urls);
+    for (const url of [...p.held.keys()]) {
+      if (!keep.has(url) && p.status.get(url) === "loaded") {
+        p.held.delete(url);
+        p.status.delete(url);
+      }
+    }
+
+    // Load outward from the frame on screen, in playback order.
+    const timer = setTimeout(() => {
+      const start = Math.max(0, urls.indexOf(currentUrlRef.current));
+      p.queue = [...urls.slice(start), ...urls.slice(0, start)].filter(
+        (url) => !p.status.has(url)
+      );
+      pumpPreload();
+    }, PRELOAD_DELAY_MS);
+    return () => clearTimeout(timer);
+    // curHour / curDay are covered by axisKey for the mode they matter in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [axisKey, isDays, allDays, pumpPreload]);
 
   const goToPos = useCallback(
     (pos) => {
@@ -376,10 +439,12 @@ function App() {
       <main className="relative flex min-h-0 flex-1 items-center justify-center bg-black/60">
         {currentUrl && (
           <img
-            key={currentUrl}
             src={currentUrl}
             alt={curDay ? formatDay(curDay) : ""}
-            onLoad={() => setLoaded(true)}
+            onLoad={() => {
+              setLoaded(true);
+              setErrored(false);
+            }}
             onError={() => {
               setErrored(true);
               markMissing(currentUrl);
