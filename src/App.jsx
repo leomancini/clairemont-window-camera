@@ -371,7 +371,7 @@ function App() {
   ]);
 
   return (
-    <div className="flex h-screen flex-col bg-background">
+    <div className="flex h-dvh flex-col bg-background">
       {/* Image stage */}
       <main className="relative flex min-h-0 flex-1 items-center justify-center bg-black/60">
         {currentUrl && (
@@ -408,9 +408,9 @@ function App() {
       <footer className="border-t bg-card px-5 py-4">
         <div className="mx-auto flex max-w-5xl flex-col gap-4">
           {/* Current date & time + mode toggle */}
-          <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
             {curDay && (
-              <div className="flex items-baseline gap-2">
+              <div className="flex items-baseline gap-2 whitespace-nowrap tabular-nums">
                 <span className="text-lg font-semibold tracking-tight">
                   {formatDay(curDay)}, {curDay.y}
                 </span>
