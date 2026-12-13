@@ -79,3 +79,11 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* No focus outlines or rings anywhere. Unlayered on purpose, so it wins over
+   the focus-visible ring utilities on the buttons, toggles and sliders. */
+*:focus,
+*:focus-visible {
+  outline: none;
+  --tw-ring-shadow: 0 0 #0000;
+}

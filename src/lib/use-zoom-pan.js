@@ -117,8 +117,20 @@ export function useZoomPan() {
 
   const onPointerDown = useCallback((e) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    // Let the zoom buttons overlaid on the stage handle their own clicks.
-    if (e.target.closest("button")) return;
+    // Controls overlaid on the stage (marked data-zoom-ignore) handle their
+    // own clicks. Checked by position rather than event target, because a
+    // press on a disabled button is reported against whatever is behind it.
+    const overlays = e.currentTarget.querySelectorAll("[data-zoom-ignore]");
+    for (const el of overlays) {
+      const r = el.getBoundingClientRect();
+      if (
+        e.clientX >= r.left &&
+        e.clientX <= r.right &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom
+      )
+        return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const g = gesture.current;

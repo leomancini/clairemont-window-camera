@@ -138,6 +138,10 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const CONTROL_GROUP = "bg-foreground/5";
 const CONTROL_ITEM =
   "text-muted-foreground transition-colors duration-200 hover:bg-foreground/10 hover:text-foreground dark:hover:bg-foreground/10";
+// Zoom buttons sit on the image, so they only brighten their text on hover,
+// with no box behind it.
+const ZOOM_ITEM =
+  "text-muted-foreground transition-colors duration-200 hover:bg-transparent hover:text-foreground dark:hover:bg-transparent";
 // Segmented-control items additionally fill in when selected.
 const SEGMENT_ITEM = `${CONTROL_ITEM} data-[state=on]:bg-foreground/20 data-[state=on]:text-foreground data-[state=on]:hover:bg-foreground/20`;
 
@@ -590,6 +594,42 @@ function App() {
                 Loading…
               </div>
             )}
+
+            {/* Zoom controls, overlaid on the image */}
+            <div
+              data-zoom-ignore
+              className="bg-background/80 absolute right-3 bottom-3 flex cursor-default items-center rounded-md backdrop-blur-sm [&_*]:cursor-default"
+            >
+              <Button
+                variant="ghost"
+                size="icon"
+                className={`size-8 ${ZOOM_ITEM}`}
+                onClick={() => zoomBy(1 / ZOOM_STEP)}
+                disabled={zoomScale <= MIN_ZOOM}
+                aria-label="Zoom out"
+              >
+                <Minus className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                className={`h-8 w-14 px-0 text-sm tabular-nums ${ZOOM_ITEM}`}
+                onClick={resetZoom}
+                disabled={zoomScale <= MIN_ZOOM}
+                aria-label="Reset zoom"
+              >
+                {Math.round(zoomScale * 100)}%
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className={`size-8 ${ZOOM_ITEM}`}
+                onClick={() => zoomBy(ZOOM_STEP)}
+                disabled={zoomScale >= MAX_ZOOM}
+                aria-label="Zoom in"
+              >
+                <Plus className="size-4" />
+              </Button>
+            </div>
           </main>
         </div>
       </div>
@@ -643,39 +683,6 @@ function App() {
                   Within a day
                 </ToggleGroupItem>
               </ToggleGroup>
-
-              {/* Zoom */}
-              <div className={`flex items-center rounded-md ${CONTROL_GROUP}`}>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={`size-8 ${CONTROL_ITEM}`}
-                  onClick={() => zoomBy(1 / ZOOM_STEP)}
-                  disabled={zoomScale <= MIN_ZOOM}
-                  aria-label="Zoom out"
-                >
-                  <Minus className="size-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  className={`h-8 w-14 px-0 text-sm tabular-nums ${CONTROL_ITEM}`}
-                  onClick={resetZoom}
-                  disabled={zoomScale <= MIN_ZOOM}
-                  aria-label="Reset zoom"
-                >
-                  {Math.round(zoomScale * 100)}%
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className={`size-8 ${CONTROL_ITEM}`}
-                  onClick={() => zoomBy(ZOOM_STEP)}
-                  disabled={zoomScale >= MAX_ZOOM}
-                  aria-label="Zoom in"
-                >
-                  <Plus className="size-4" />
-                </Button>
-              </div>
 
               {/* Jump to latest: only shown when there's somewhere to jump.
                   Last in the DOM so that on narrow layouts it trails the row
@@ -737,8 +744,17 @@ function App() {
               }}
               className="flex-1"
             />
-            <span className="text-muted-foreground w-20 text-right text-base tabular-nums @xl:w-24">
-              {scrubLen ? scrubPos + 1 : 0} / {scrubLen}
+            {/* Frame count. An invisible copy of the widest value sizes the
+                box, so the slider never resizes as the count changes; the
+                text starts at the box's left edge, keeping the gap after the
+                slider the same as the row below. */}
+            <span className="text-muted-foreground grid text-base tabular-nums">
+              <span aria-hidden className="invisible col-start-1 row-start-1">
+                {scrubLen} / {scrubLen}
+              </span>
+              <span className="col-start-1 row-start-1">
+                {scrubLen ? scrubPos + 1 : 0} / {scrubLen}
+              </span>
             </span>
           </div>
 
